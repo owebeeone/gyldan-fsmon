@@ -12,6 +12,7 @@
 namespace gyldan::fsmon::detail {
 namespace {
 constexpr std::size_t buffer_bytes = 64 * 1024;
+constexpr std::size_t max_drain_reads = 16;
 
 class Descriptor {
   public:
@@ -56,9 +57,15 @@ struct NativeWatch {
 };
 
 namespace {
-// Reads every queued event without blocking.
-void drain(NativeWatch &watch) {
-    for (;;) {
+// Coalesce events across a bounded burst of reads. The first read can still
+// report pending events to a caller polling with a deadline of now.
+void drain(NativeWatch &watch, std::chrono::steady_clock::time_point deadline) {
+    for (std::size_t attempt = 0; attempt < max_drain_reads; ++attempt) {
+        if (watch.stopping.load() || watch.pending.is_lost() ||
+            (attempt != 0 && std::chrono::steady_clock::now() >= deadline)) {
+            return;
+        }
+
         const auto count = ::read(watch.notify.get(), watch.buffer.data(), watch.buffer.size());
         if (count < 0) {
             if (errno == EINTR) {
@@ -138,10 +145,10 @@ Ownership ownership(const NativeWatch &watch) noexcept {
 
 WaitResult wait(NativeWatch &watch, std::chrono::steady_clock::time_point deadline) {
     for (;;) {
+        drain(watch, deadline);
         if (watch.stopping.load()) {
             return WaitResult::stopped;
         }
-        drain(watch);
         if (const auto report = watch.pending.take()) {
             return *report;
         }

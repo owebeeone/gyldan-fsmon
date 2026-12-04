@@ -89,7 +89,14 @@ TEST(LinuxWatch, AnOverflowedQueueReportsRescan) {
         std::filesystem::remove(entry);
     }
 
-    EXPECT_EQ(next(watch), WaitResult::rescan);
+    // A larger kernel queue can span multiple bounded drains before the
+    // overflow report is read.
+    const auto deadline = Clock::now() + report_limit;
+    auto result = watch.wait_until(deadline);
+    while (result == WaitResult::activity && Clock::now() < deadline) {
+        result = watch.wait_until(deadline);
+    }
+    EXPECT_EQ(result, WaitResult::rescan);
     write_file(entry, "x");
     EXPECT_EQ(next(watch), WaitResult::activity);
 }
