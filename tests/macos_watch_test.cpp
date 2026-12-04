@@ -3,7 +3,10 @@
 // demand, so rescan is checked through the mapping rather than provoked.
 #include "event_flags.h"
 #include "support.h"
+#include <cerrno>
 #include <optional>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace gyldan::fsmon::testing {
 namespace {
@@ -34,6 +37,31 @@ TEST(MacEvents, AChangedRootIsWatchLost) {
     EXPECT_EQ(
         classify_flags(kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMustScanSubDirs),
         Observation::watch_lost);
+}
+
+TEST(MacWatch, ChildCannotArmAfterForkEvenIfTheParentNeverArmed) {
+    TempDir temp;
+    const auto watched = folder(temp.make("watched"));
+
+    const pid_t child = ::fork();
+    ASSERT_GE(child, 0);
+    if (child == 0) {
+        ::alarm(5);
+        try {
+            const auto watch = DirectoryWatch::open(watched);
+        } catch (const files::IoError &error) {
+            ::_exit(error.fault() == files::IoFault::open_folder && error.code().value() == ENOTSUP
+                        ? 0 : 1);
+        } catch (...) {
+            ::_exit(2);
+        }
+        ::_exit(3);
+    }
+
+    int status = 0;
+    ASSERT_EQ(::waitpid(child, &status, 0), child);
+    ASSERT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
 }
 
 // The kernel posts a content change to FSEvents when a written file is

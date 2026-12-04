@@ -5,7 +5,10 @@
 #include "event_flags.h"
 #include <condition_variable>
 #include <dispatch/dispatch.h>
+#include <iterator>
 #include <mutex>
+#include <sys/proc.h>
+#include <sys/sysctl.h>
 
 namespace gyldan::fsmon::detail {
 namespace {
@@ -44,6 +47,23 @@ void on_events(ConstFSEventStreamRef, void *info, std::size_t count, void *,
 }
 
 void drained(void *) {}
+
+void require_executed_process(const std::filesystem::path &path) {
+    // Darwin sets P_EXEC when it loads an executable image and clears it on
+    // fork. Check before touching FSEvents, even if fsmon was loaded in the child.
+    int query[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, ::getpid()};
+    struct kinfo_proc process{};
+    auto size = sizeof(process);
+    if (::sysctl(query, std::size(query), &process, &size, nullptr, 0) != 0) {
+        posix::fail(files::IoFault::open_folder, path);
+    }
+    if (size != sizeof(process)) {
+        posix::fail(files::IoFault::open_folder, path, EIO);
+    }
+    if ((process.kp_proc.p_flag & P_EXEC) == 0) {
+        posix::fail(files::IoFault::open_folder, path, ENOTSUP);
+    }
+}
 
 std::filesystem::path canonical_folder(const std::filesystem::path &path) {
     std::error_code error;
@@ -99,6 +119,7 @@ void NativeRelease::operator()(NativeWatch *watch) const noexcept {
 }
 
 NativeWatchPtr arm(const files::FolderPath &folder) {
+    require_executed_process(folder.native());
     NativeWatchPtr watch(new NativeWatch);
     watch->shown = folder.native();
     watch->path = canonical_folder(watch->shown);

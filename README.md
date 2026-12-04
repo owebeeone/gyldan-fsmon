@@ -61,6 +61,8 @@ Platform differences a caller sees:
 | Changes in subdirectories | Not reported | Not reported | May be reported (FSEvents is recursive) |
 
 A periodic check remains necessary everywhere, as the proposal requires.
+On macOS, a forked child cannot arm a watch until it execs.
+`DirectoryWatch::open` reports `IoFault::open_folder` with `ENOTSUP`.
 
 ## Layout
 

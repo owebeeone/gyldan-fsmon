@@ -36,7 +36,8 @@ class DirectoryWatch {
 
     // Throws files::NotFound when the folder does not exist and
     // files::IoError (IoFault::open_folder) for any other native failure,
-    // including a path that is not a directory.
+    // including a path that is not a directory. On macOS, a forked child
+    // gets this error with ENOTSUP until it execs.
     static DirectoryWatch open(const files::FolderPath &folder);
 
     DirectoryWatch(DirectoryWatch &&other) noexcept;
